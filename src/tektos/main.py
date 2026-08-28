@@ -977,7 +977,7 @@ app = _FastAPI(
 # Middleware: CORS (applied after TrustedHost in reverse order — correct)
 app.add_middleware(
     _CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:3003", "http://localhost:3006", "http://localhost:5555"],  # Frontend URLs
+    allow_origins=["http://localhost:3000", "http://localhost:3003", "http://localhost:3006", "http://localhost:5555", "http://localhost:8020"],  # Frontend URLs + Tektos backend
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
