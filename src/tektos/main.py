@@ -74,6 +74,18 @@ _neo4j_backend: Any = None
 _postgres_backend: Any = None
 _redis_backend: Any = None
 
+# Newly wired modules
+_observability_manager: Any = None
+_tool_router: Any = None
+_evaluation_harness: Any = None
+_inference_monitor: Any = None
+_rag_retriever: Any = None
+_context_curator: Any = None
+_embedder_client: Any = None
+_repo_map_generator: Any = None
+_multi_agent_orchestrator: Any = None
+_planner: Any = None
+
 from tektos.db_manager import DatabaseManager
 from tektos.migrations.schema_evolution import SchemaEvolutionEngine
 from tektos.protocol.envelope import (
@@ -131,6 +143,10 @@ async def lifespan(app: _FastAPI):
     global _unified_search, _gitops_engine, _auto_recovery, _telemetry_collector
     global thermal_monitor, vision_client, telegram_gateway
     global memory_system
+    global _observability_manager, _tool_router, _evaluation_harness
+    global _inference_monitor, _rag_retriever, _context_curator
+    global _embedder_client, _repo_map_generator
+    global _multi_agent_orchestrator, _planner
 
     # 1. Initialize event store FIRST (provides db_path)
     from tektos.store.event_store import init as init_event_store
@@ -899,6 +915,99 @@ async def lifespan(app: _FastAPI):
     except Exception as exc:
         log.warning("Failed to initialize telemetry collector: %s", exc)
         _telemetry_collector = None
+
+    # 18. Initialize newly wired modules — observability, tool routing, evaluation, inference, RAG, context, embedder, repo map, multi-agent, planner
+    try:
+        from tektos.runtime.observability import get_observability_manager
+        _observability_manager = get_observability_manager(
+            project_root=str(_Path(__file__).parent / ".." / ".."),
+            output_dir=str(_Path.home() / ".tektos/observability"),
+        )
+        log.info("Observability manager initialized (metrics + tracing)")
+    except Exception as exc:
+        log.warning("Failed to initialize observability manager: %s", exc)
+        _observability_manager = None
+
+    try:
+        from tektos.runtime.tool_router import ToolRouter
+        _tool_router = ToolRouter()
+        log.info("Tool router initialized (intelligent tool selection + recovery)")
+    except Exception as exc:
+        log.warning("Failed to initialize tool router: %s", exc)
+        _tool_router = None
+
+    try:
+        from tektos.runtime.evaluation_framework import get_evaluation_harness
+        _evaluation_harness = get_evaluation_harness(
+            project_root=str(_Path(__file__).parent / ".." / ".."),
+            output_dir=str(_Path.home() / ".tektos/evaluations"),
+        )
+        log.info("Evaluation harness initialized (SWE-bench + custom)")
+    except Exception as exc:
+        log.warning("Failed to initialize evaluation harness: %s", exc)
+        _evaluation_harness = None
+
+    try:
+        from tektos.runtime.inference_engine import get_monitor
+        _inference_monitor = get_monitor()
+        log.info("Inference engine monitor initialized (llama.cpp metrics + optimization)")
+    except Exception as exc:
+        log.warning("Failed to initialize inference engine monitor: %s", exc)
+        _inference_monitor = None
+
+    try:
+        from tektos.runtime.embedder import EmbedderClient
+        from tektos.runtime.rag_retriever import RAGRetriever
+        _embedder_client = EmbedderClient(
+            llm_base_url=_os.getenv("TEKTOS_EMBEDDER_URL", "http://127.0.0.1:8091/v1"),
+        )
+        await _embedder_client.start()
+        _rag_retriever = RAGRetriever(
+            embedder_client=_embedder_client,
+            project_root=str(_Path(__file__).parent / ".." / ".."),
+            db_path=str(_Path(__file__).parent / ".." / ".." / "data" / "tektos_rag.db"),
+        )
+        await _rag_retriever.start()
+        log.info("Embedder client + RAG retriever initialized (semantic search)")
+    except Exception as exc:
+        log.warning("Failed to initialize embedder/RAG: %s", exc)
+        _embedder_client = None
+        _rag_retriever = None
+
+    try:
+        from tektos.runtime.context_engineering import get_ace_framework
+        _context_curator = get_ace_framework(max_context_tokens=131072)
+        log.info("Context curator initialized (ACE framework)")
+    except Exception as exc:
+        log.warning("Failed to initialize context curator: %s", exc)
+        _context_curator = None
+
+    try:
+        from tektos.agents.planner.repo_map import RepoMapGenerator
+        _repo_map_generator = RepoMapGenerator(
+            root_path=str(_Path(__file__).parent / ".." / ".."),
+            max_files=500,
+        )
+        log.info("Repo map generator initialized (AST-based codebase analysis)")
+    except Exception as exc:
+        log.warning("Failed to initialize repo map generator: %s", exc)
+        _repo_map_generator = None
+
+    try:
+        from tektos.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+        _multi_agent_orchestrator = MultiAgentOrchestrator(max_concurrent_agents=5)
+        log.info("Multi-agent orchestrator initialized (parallel task execution)")
+    except Exception as exc:
+        log.warning("Failed to initialize multi-agent orchestrator: %s", exc)
+        _multi_agent_orchestrator = None
+
+    try:
+        from tektos.agents.planner.orchestrator import Planner
+        _planner = Planner(context_budget=131072, max_clarifying_questions=3)
+        log.info("Planner initialized (S4: language game -> build spec)")
+    except Exception as exc:
+        log.warning("Failed to initialize planner: %s", exc)
+        _planner = None
 
     log.info("All modules initialized — Tektos-Ultima-v1 ready")
 
@@ -3768,6 +3877,290 @@ async def list_api_keys():
             "configured": bool(value),
         })
     return {"keys": keys}
+
+
+# ---------------------------------------------------------------------------
+# Observability API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/observability/status")
+async def get_observability_status():
+    """Get observability manager status."""
+    try:
+        if _observability_manager:
+            return _observability_manager.get_status()
+        return {"error": "observability manager not initialized"}
+    except Exception as exc:
+        log.warning("Observability status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+@app.get("/api/observability/alerts")
+async def get_observability_alerts(limit: int = 10):
+    """Get recent observability alerts."""
+    try:
+        if _observability_manager:
+            return _observability_manager.get_alerts(limit=limit)
+        return []
+    except Exception as exc:
+        log.warning("Observability alerts failed: %s", exc)
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Tool Router API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/tool_router/status")
+async def get_tool_router_status():
+    """Get tool router status and tool statistics."""
+    try:
+        if _tool_router:
+            return {
+                "capabilities": {k: {"category": v.category.value, "description": v.description} for k, v in _tool_router.capabilities.items()},
+                "performance": _tool_router.get_tool_stats(),
+            }
+        return {"error": "tool router not initialized"}
+    except Exception as exc:
+        log.warning("Tool router status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+@app.post("/api/tool_router/route")
+async def route_tool_task(task: str = ""):
+    """Route a task to the best tool."""
+    try:
+        if _tool_router:
+            route = _tool_router.route_tool(task)
+            return {
+                "primary_tool": route.primary_tool,
+                "fallback_tools": route.fallback_tools,
+                "category": route.category.value,
+                "confidence": route.confidence,
+                "reason": route.reason,
+            }
+        return {"error": "tool router not initialized"}
+    except Exception as exc:
+        log.warning("Tool router route failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# Evaluation Harness API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/evaluation/status")
+async def get_evaluation_status():
+    """Get evaluation harness status."""
+    try:
+        if _evaluation_harness:
+            return _evaluation_harness.get_status()
+        return {"error": "evaluation harness not initialized"}
+    except Exception as exc:
+        log.warning("Evaluation status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# Inference Engine Monitor API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/inference/status")
+async def get_inference_status():
+    """Get inference engine monitor status."""
+    try:
+        if _inference_monitor:
+            state = await _inference_monitor.collect_all_metrics()
+            return {
+                "health_status": state.health_status,
+                "total_tokens_processed": state.total_tokens_processed,
+                "avg_cache_hit_rate": state.avg_cache_hit_rate,
+                "recommendations_count": len(state.recommendations),
+                "recommendations": [r.to_markdown() for r in state.recommendations],
+            }
+        return {"error": "inference monitor not initialized"}
+    except Exception as exc:
+        log.warning("Inference status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# RAG Retriever API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/rag/status")
+async def get_rag_status():
+    """Get RAG retriever status."""
+    try:
+        if _rag_retriever:
+            return {
+                "initialized": _rag_retriever._initialized,
+                "indexing": _rag_retriever._indexing,
+                "indexed_files": len(_rag_retriever._indexed_files),
+            }
+        return {"error": "RAG retriever not initialized"}
+    except Exception as exc:
+        log.warning("RAG status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+@app.post("/api/rag/index")
+async def index_codebase():
+    """Index the codebase for RAG retrieval."""
+    try:
+        if _rag_retriever:
+            count = await _rag_retriever.index_codebase()
+            return {"indexed_chunks": count}
+        return {"error": "RAG retriever not initialized"}
+    except Exception as exc:
+        log.warning("RAG index failed: %s", exc)
+        return {"error": str(exc)}
+
+
+@app.get("/api/rag/retrieve")
+async def retrieve_rag(query: str, top_k: int = 5):
+    """Retrieve relevant chunks for a query."""
+    try:
+        if _rag_retriever:
+            results = await _rag_retriever.retrieve(query, top_k=top_k)
+            return {
+                "query": query,
+                "results": [
+                    {
+                        "source": r.source,
+                        "source_id": r.source_id,
+                        "content": r.content[:500],
+                        "score": r.score,
+                    }
+                    for r in results
+                ],
+            }
+        return {"error": "RAG retriever not initialized"}
+    except Exception as exc:
+        log.warning("RAG retrieve failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# Context Curator API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/context/status")
+async def get_context_status():
+    """Get context curator status."""
+    try:
+        if _context_curator:
+            return {
+                "critical_constraints": len(_context_curator.curator._critical_constraints),
+                "optional_constraints": len(_context_curator.curator._optional_constraints),
+                "max_context_tokens": _context_curator.curator.max_context_tokens,
+            }
+        return {"error": "context curator not initialized"}
+    except Exception as exc:
+        log.warning("Context status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# Embedder Client API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/embedder/status")
+async def get_embedder_status():
+    """Get embedder client status."""
+    try:
+        if _embedder_client:
+            return {
+                "model": _embedder_client._model,
+                "base_url": _embedder_client._base_url,
+                "connected": _embedder_client._client is not None,
+            }
+        return {"error": "embedder client not initialized"}
+    except Exception as exc:
+        log.warning("Embedder status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# Repo Map Generator API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/repo_map/status")
+async def get_repo_map_status():
+    """Get repo map generator status."""
+    try:
+        if _repo_map_generator:
+            return {
+                "root_path": str(_repo_map_generator.root_path),
+                "max_files": _repo_map_generator.max_files,
+                "parser_available": _repo_map_generator.parser is not None,
+            }
+        return {"error": "repo map generator not initialized"}
+    except Exception as exc:
+        log.warning("Repo map status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+@app.post("/api/repo_map/generate")
+async def generate_repo_map():
+    """Generate a repo map."""
+    try:
+        if _repo_map_generator:
+            repo_map = _repo_map_generator.generate_map()
+            return {
+                "total_files": repo_map.total_files,
+                "total_symbols": repo_map.total_symbols,
+                "languages": repo_map.languages,
+                "files": {k: {"symbols": len(v.symbols), "imports": len(v.imports)} for k, v in repo_map.files.items()},
+            }
+        return {"error": "repo map generator not initialized"}
+    except Exception as exc:
+        log.warning("Repo map generate failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# Multi-Agent Orchestrator API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/orchestrator/status")
+async def get_orchestrator_status():
+    """Get multi-agent orchestrator status."""
+    try:
+        if _multi_agent_orchestrator:
+            return _multi_agent_orchestrator.get_orchestration_stats()
+        return {"error": "multi-agent orchestrator not initialized"}
+    except Exception as exc:
+        log.warning("Orchestrator status failed: %s", exc)
+        return {"error": str(exc)}
+
+
+# ---------------------------------------------------------------------------
+# Planner API
+# ---------------------------------------------------------------------------
+
+@app.post("/api/planner/plan")
+async def run_planner_v2(prompt: str = "", context: dict[str, Any] | None = None, user_preference: str | None = None):
+    """Run the planner on a natural language prompt."""
+    try:
+        if _planner:
+            output = _planner.plan(
+                prompt=prompt,
+                context=context or {},
+                user_preference=user_preference,
+            )
+            return {
+                "spec": output.spec.to_dict() if hasattr(output.spec, 'to_dict') else str(output.spec),
+                "language_game": output.language_game_detected.value,
+                "ambiguities_found": len(output.ambiguities_found),
+                "clarifying_questions": [str(q) for q in output.clarifying_questions_asked],
+                "context_budget_used": output.context_budget_used,
+                "context_budget_total": output.context_budget_total,
+            }
+        return {"error": "planner not initialized"}
+    except Exception as exc:
+        log.warning("Planner failed: %s", exc)
+        return {"error": str(exc)}
 
 
 # ---------------------------------------------------------------------------
