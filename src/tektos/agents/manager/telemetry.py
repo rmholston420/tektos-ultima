@@ -237,10 +237,11 @@ class FanControllerClient:
     def set_speed(speed: int) -> bool:
         """Set fan speed via the daemon (delegates to nvidia-settings)."""
         try:
+            import shlex
             cmd = (
                 f"sudo nvidia-settings "
-                f"--assign [gpu:{GPU_INDEX}]/GPUFanControlState=1 "
-                f"--assign [fan:{GPU_INDEX}]/GPUTargetFanSpeed={speed}"
+                f"--assign [gpu:{shlex.quote(str(GPU_INDEX))}]/GPUFanControlState=1 "
+                f"--assign [fan:{shlex.quote(str(GPU_INDEX))}]/GPUTargetFanSpeed={shlex.quote(str(speed))}"
             )
             result = subprocess.run(
                 cmd,
@@ -263,13 +264,14 @@ class FanControllerClient:
         
         The daemon interpolates between points for dynamic control.
         """
+        import shlex
         data = json.dumps({
             "type": "fan_curve",
             "points": points,
         })
         try:
             proc = subprocess.run(
-                f"echo '{data}' | socat - UNIX-CONNECT:/tmp/tektos/fan_controller.sock",
+                f"echo {shlex.quote(data)} | socat - UNIX-CONNECT:/tmp/tektos/fan_controller.sock",
                 shell=True,
                 capture_output=True,
                 text=True,
@@ -283,9 +285,10 @@ class FanControllerClient:
     @staticmethod
     def stop() -> bool:
         """Stop fan controller — restore BIOS control."""
+        import shlex
         cmd = (
             f"sudo nvidia-settings "
-            f"--assign [gpu:{GPU_INDEX}]/GPUFanControlState=0"
+            f"--assign [gpu:{shlex.quote(str(GPU_INDEX))}]/GPUFanControlState=0"
         )
         result = subprocess.run(
             cmd, shell=True, capture_output=True, text=True, timeout=30

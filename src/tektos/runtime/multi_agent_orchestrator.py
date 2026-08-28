@@ -349,8 +349,15 @@ class MultiAgentOrchestrator:
                 cmd_match = re.search(r'(?:run|execute)\s+(?:command\s+)?["\']?([^"\']+)["\']?', task.description, re.IGNORECASE)
                 if cmd_match:
                     cmd = cmd_match.group(1)
+                    # Security: parse command into args, never use shell=True
+                    # to prevent shell injection from untrusted agent descriptions
+                    import shlex
+                    try:
+                        args = shlex.split(cmd)
+                    except ValueError as e:
+                        return {"type": "error", "error": f"Invalid command syntax: {e}"}
                     result = subprocess.run(
-                        cmd, shell=True, capture_output=True, text=True, timeout=60
+                        args, shell=False, capture_output=True, text=True, timeout=60
                     )
                     return {
                         "type": "command_output",
