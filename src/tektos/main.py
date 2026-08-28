@@ -2402,19 +2402,23 @@ async def detect_schema_patterns(table: str = "sessions", top_k: int = 10):
     """Detect data patterns that suggest schema changes."""
     if not schema_engine:
         return {"error": "Schema evolution engine not initialized"}
-    patterns = schema_engine.detect_patterns(table, top_k=top_k)
-    return [
-        {
-            "field": p.field_name,
-            "table": p.table,
-            "percentage": round(p.percentage, 2),
-            "confidence": p.confidence,
-            "suggested_type": p.suggested_type,
-            "pattern_type": p.pattern_type,
-            "example_values": p.example_values,
-        }
-        for p in patterns
-    ]
+    try:
+        patterns = schema_engine.detect_patterns(table, top_k=top_k)
+        return [
+            {
+                "field": p.field_name,
+                "table": p.table,
+                "percentage": round(p.percentage, 2),
+                "confidence": p.confidence,
+                "suggested_type": p.suggested_type,
+                "pattern_type": p.pattern_type,
+                "example_values": p.example_values,
+            }
+            for p in patterns
+        ]
+    except Exception as exc:
+        log.warning("Schema pattern detection failed for table '%s': %s", table, exc)
+        return {"error": str(exc), "table": table}
 
 
 class _ProposeSchemaChangeBody(_BaseModel):
